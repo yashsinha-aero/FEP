@@ -126,9 +126,9 @@ app.use((err, req, res, next) => {
 });
 
 seedInitialAdmin().then(() => {
-  const server = app.listen(PORT, () => {
+  const server = app.listen(PORT, "0.0.0.0", () => {
     console.log(`=======================================================`);
-    console.log(`  FEP IITK Server running on http://localhost:${server.address().port}`);
+    console.log(`  FEP IITK Server running on http://0.0.0.0:${server.address().port}`);
     console.log(`  Database: SQLite (server/data/fep.db)`);
     console.log(`  Uploads: server/uploads/`);
     console.log(`=======================================================`);
