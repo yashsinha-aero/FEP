@@ -35,13 +35,50 @@ router.get("/", authMiddleware, (req, res) => {
 router.get("/:id", authMiddleware, (req, res) => {
   try {
     const { id } = req.params;
-    const row = db.prepare("SELECT * FROM users WHERE id = ?").get(id);
+    const requester = req.user;
+    const isSelf = requester.id === id;
+    const isAdmin = Boolean(requester.isAdmin || requester.role === "admin");
 
+    const row = db.prepare("SELECT * FROM users WHERE id = ?").get(id);
     if (!row) {
       return res.status(404).json({ error: "User not found." });
     }
 
-    return res.json(formatUser(row));
+    if (isSelf || isAdmin) {
+      return res.json(formatUser(row));
+    }
+
+    // Authenticated users may view non-sensitive faculty metadata for project cards
+    if (row.role === "professor") {
+      return res.json({
+        id: row.id,
+        uid: row.id,
+        fullName: row.full_name,
+        displayName: row.full_name,
+        role: row.role,
+        institute: row.institute || null,
+        department1: row.department1 || null,
+        department2: row.department2 || null,
+        designation: row.designation || null,
+        interest: row.interest || null,
+        bio: row.bio || null,
+        website: row.website || null,
+      });
+    }
+
+    // Professors may view a student profile only if that student has an approved application to them
+    if (requester.role === "professor") {
+      const hasApprovedApp = db
+        .prepare(
+          "SELECT 1 FROM applications WHERE professor_id = ? AND student_id = ? AND admin_approval_status = 'approved' LIMIT 1"
+        )
+        .get(requester.id, id);
+      if (hasApprovedApp) {
+        return res.json(formatUser(row));
+      }
+    }
+
+    return res.status(403).json({ error: "Forbidden: Access denied to this user profile." });
   } catch (error) {
     return sendServerError(res, error);
   }

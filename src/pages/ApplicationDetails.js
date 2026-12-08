@@ -17,6 +17,7 @@ import {
   updateDoc,
 } from "../firebase";
 import AppShell from "../components/AppShell";
+import { openProtectedFile } from "../services/api";
 import "../styles/projects.css";
 import "../styles/admin.css";
 
@@ -227,21 +228,6 @@ const ApplicationDetails = () => {
       await updateDoc(doc(db, "applications", applicationId), {
         status: newStatus,
       });
-
-      // Notify student via email (non-blocking — email failure does not affect status update)
-      try {
-        const token = await auth.currentUser.getIdToken();
-        await fetch("https://us-central1-fep-iitk.cloudfunctions.net/api/notify-status-change", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ applicationId, newStatus }),
-        });
-      } catch (emailErr) {
-        console.warn("Could not send notification email:", emailErr);
-      }
     } catch (statusError) {
       setError("Error updating application: " + statusError.message);
     }
@@ -527,27 +513,25 @@ const ApplicationDetails = () => {
                     <h3>Attached Documents</h3>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginTop: '6px' }}>
                       {application.resumeUrl && (
-                        <a
-                          href={application.resumeUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                        <button
+                          type="button"
+                          onClick={() => openProtectedFile(application.resumeUrl)}
                           className="btn-secondary"
                           style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '10px 16px', borderRadius: '8px', fontWeight: '500' }}
                         >
                           📄 View Resume / CV
-                        </a>
+                        </button>
                       )}
                       {(application.documents || []).map((docItem, idx) => (
-                        <a
+                        <button
+                          type="button"
                           key={idx}
-                          href={docItem.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                          onClick={() => openProtectedFile(docItem.url)}
                           className="btn-secondary"
                           style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '10px 16px', borderRadius: '8px', fontWeight: '500' }}
                         >
                           📎 View {docItem.name || docItem.fileName || `Document ${idx + 1}`}
-                        </a>
+                        </button>
                       ))}
                     </div>
                   </div>

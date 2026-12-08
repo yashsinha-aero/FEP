@@ -51,9 +51,21 @@ app.disable("x-powered-by");
 app.set("trust proxy", process.env.TRUST_PROXY || (process.env.K_SERVICE ? 1 : "loopback"));
 // Hosting headers do not cover requests made directly to this function.
 app.use(securityHeaders);
+const allowedOrigins = new Set([
+  "https://iriitk.com",
+  "https://www.iriitk.com",
+  "https://fep-iitk.web.app",
+  "https://fep-iitk.firebaseapp.com",
+]);
+
 app.use(
   cors({
-    origin: true,
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins.has(origin)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
     methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
     credentials: true,
@@ -89,8 +101,7 @@ const transporter = nodemailer.createTransport({
 // Secret used to authenticate the GitHub Actions digest cron call.
 const DIGEST_SECRET = process.env.DIGEST_SECRET;
 
-const generateOtp = () =>
-  Math.floor(100000 + Math.random() * 900000).toString();
+const generateOtp = () => crypto.randomInt(100000, 1000000).toString();
 
 const verifyAuthToken = async (req) => {
   const authHeader = req.headers.authorization || req.headers.Authorization || "";
@@ -196,21 +207,6 @@ const getEmailDomain = (email = "") => {
 };
 
 const validateSignupEmail = (email, role) => {
-  const normalizedEmail = String(email).trim().toLowerCase();
-
-  // Backdoor check for test accounts
-  const isBackdoorEmail = (() => {
-    const parts = normalizedEmail.split("@");
-    if (parts.length !== 2) return false;
-    const localPart = parts[0].split("+")[0];
-    const domainPart = parts[1];
-    return localPart === "yash.sinha2006" && domainPart === "gmail.com";
-  })();
-
-  if (isBackdoorEmail) {
-    return null; // Bypass verification for testing
-  }
-
   const domain = getEmailDomain(email);
 
   if (!["student", "professor"].includes(role)) {

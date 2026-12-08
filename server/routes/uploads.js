@@ -37,13 +37,36 @@ const docStorage = multer.diskStorage({
   },
 });
 
+const pdfFileFilter = (req, file, cb) => {
+  const ext = path.extname(file.originalname || "").toLowerCase();
+  if (ext !== ".pdf" || file.mimetype !== "application/pdf") {
+    const err = new multer.MulterError("LIMIT_UNEXPECTED_FILE", file.fieldname);
+    err.message = "Only PDF files are allowed.";
+    return cb(err);
+  }
+  return cb(null, true);
+};
+
+const isValidPdfFile = (filePath) => {
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const header = Buffer.alloc(5);
+    const bytesRead = fs.readSync(fd, header, 0, 5, 0);
+    return bytesRead === 5 && header.toString("ascii") === "%PDF-";
+  } finally {
+    fs.closeSync(fd);
+  }
+};
+
 const uploadResumeMulter = multer({
   storage: resumeStorage,
+  fileFilter: pdfFileFilter,
   limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB
 });
 
 const uploadDocMulter = multer({
   storage: docStorage,
+  fileFilter: pdfFileFilter,
   limits: { fileSize: 10 * 1024 * 1024 }, // 10 MB
 });
 
@@ -52,6 +75,11 @@ router.post("/resume", authMiddleware, uploadResumeMulter.single("resume"), (req
   try {
     if (!req.file) {
       return res.status(400).json({ error: "No resume file provided." });
+    }
+
+    if (!isValidPdfFile(req.file.path)) {
+      fs.unlinkSync(req.file.path);
+      return res.status(400).json({ error: "Invalid PDF file content." });
     }
 
     const user = req.user;
@@ -94,21 +122,26 @@ router.delete("/resume", authMiddleware, (req, res) => {
     const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(user.id);
     const existingResumes = userRow.resumes ? JSON.parse(userRow.resumes) : [];
 
+    const removedItems = [];
     const updatedResumes = existingResumes.filter((r) => {
-      if (storagePath && r.storagePath === storagePath) return false;
-      if (url && r.url === url) return false;
+      if ((storagePath && r.storagePath === storagePath) || (url && r.url === url)) {
+        removedItems.push(r);
+        return false;
+      }
       return true;
     });
 
     db.prepare("UPDATE users SET resumes = ?, updated_at = datetime('now') WHERE id = ?")
       .run(JSON.stringify(updatedResumes), user.id);
 
-    // Optionally remove file from disk
-    if (storagePath) {
-      const filename = path.basename(storagePath);
-      const filePath = path.join(RESUMES_DIR, filename);
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
+    // Only remove files owned by the user's resume entries
+    for (const item of removedItems) {
+      if (item.storagePath) {
+        const filename = path.basename(item.storagePath);
+        const filePath = path.join(RESUMES_DIR, filename);
+        if (fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath);
+        }
       }
     }
 
@@ -123,6 +156,11 @@ router.post("/document", authMiddleware, uploadDocMulter.single("document"), (re
   try {
     if (!req.file) {
       return res.status(400).json({ error: "No document file provided." });
+    }
+
+    if (!isValidPdfFile(req.file.path)) {
+      fs.unlinkSync(req.file.path);
+      return res.status(400).json({ error: "Invalid PDF file content." });
     }
 
     const user = req.user;
@@ -168,20 +206,25 @@ router.delete("/document", authMiddleware, (req, res) => {
     const userRow = db.prepare("SELECT * FROM users WHERE id = ?").get(user.id);
     const existingDocs = userRow.documents ? JSON.parse(userRow.documents) : [];
 
+    const removedItems = [];
     const updatedDocs = existingDocs.filter((d) => {
-      if (id && d.id === id) return false;
-      if (storagePath && d.storagePath === storagePath) return false;
+      if ((id && d.id === id) || (storagePath && d.storagePath === storagePath)) {
+        removedItems.push(d);
+        return false;
+      }
       return true;
     });
 
     db.prepare("UPDATE users SET documents = ?, updated_at = datetime('now') WHERE id = ?")
       .run(JSON.stringify(updatedDocs), user.id);
 
-    if (storagePath) {
-      const filename = path.basename(storagePath);
-      const filePath = path.join(DOCS_DIR, filename);
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath);
+    for (const item of removedItems) {
+      if (item.storagePath) {
+        const filename = path.basename(item.storagePath);
+        const filePath = path.join(DOCS_DIR, filename);
+        if (fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath);
+        }
       }
     }
 
@@ -192,7 +235,7 @@ router.delete("/document", authMiddleware, (req, res) => {
 });
 
 // ─── SERVE UPLOADED FILES ─────────────────────────────────────────────────────
-router.get("/files/:type/:filename", (req, res) => {
+router.get("/files/:type/:filename", authMiddleware, (req, res) => {
   try {
     const { type, filename } = req.params;
     if (!["resumes", "documents"].includes(type)) {
@@ -201,6 +244,40 @@ router.get("/files/:type/:filename", (req, res) => {
 
     // Sanitize filename to prevent directory traversal
     const safeFilename = path.basename(filename);
+    if (path.extname(safeFilename).toLowerCase() !== ".pdf") {
+      return res.status(400).json({ error: "Unsupported file type." });
+    }
+
+    const user = req.user;
+    const isAdmin = Boolean(user.isAdmin || user.role === "admin");
+    const isOwner = safeFilename.startsWith(`${user.id}_`);
+
+    let isAuthorizedProfessor = false;
+    if (!isAdmin && !isOwner && user.role === "professor") {
+      const targetSuffix = `/api/files/${type}/${safeFilename}`;
+      const profApps = db
+        .prepare(
+          "SELECT resume_url, documents FROM applications WHERE professor_id = ? AND admin_approval_status = 'approved'"
+        )
+        .all(user.id);
+      isAuthorizedProfessor = profApps.some((a) => {
+        if (a.resume_url && a.resume_url.endsWith(targetSuffix)) return true;
+        if (a.documents) {
+          try {
+            const docs = JSON.parse(a.documents);
+            return Array.isArray(docs) && docs.some((d) => d.url && d.url.endsWith(targetSuffix));
+          } catch {
+            return false;
+          }
+        }
+        return false;
+      });
+    }
+
+    if (!isAdmin && !isOwner && !isAuthorizedProfessor) {
+      return res.status(403).json({ error: "Forbidden: You do not have access to this file." });
+    }
+
     const targetDir = type === "resumes" ? RESUMES_DIR : DOCS_DIR;
     const filePath = path.join(targetDir, safeFilename);
 
@@ -208,6 +285,11 @@ router.get("/files/:type/:filename", (req, res) => {
       return res.status(404).json({ error: "File not found." });
     }
 
+    res.set({
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `inline; filename="${safeFilename.replace(/"/g, "")}"`,
+      "Cache-Control": "private, no-store",
+    });
     return res.sendFile(filePath);
   } catch (error) {
     return sendServerError(res, error);

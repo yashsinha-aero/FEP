@@ -2,7 +2,7 @@ const express = require("express");
 const crypto = require("crypto");
 const { db, formatUser } = require("../db");
 const { authMiddleware, adminMiddleware, hashPassword } = require("../auth");
-const { sendMail, SENDER_EMAIL } = require("../mailer");
+const { sendMail, escapeHtml } = require("../mailer");
 const { sendServerError } = require("../httpErrors");
 
 const router = express.Router();
@@ -24,7 +24,12 @@ const generateSecureTemporaryPassword = () => {
     password += allChars[crypto.randomInt(0, allChars.length)];
   }
 
-  return password.split("").sort(() => 0.5 - Math.random()).join("");
+  const chars = password.split("");
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = crypto.randomInt(0, i + 1);
+    [chars[i], chars[j]] = [chars[j], chars[i]];
+  }
+  return chars.join("");
 };
 
 // ─── ADMIN: CREATE PROFESSOR ACCOUNT ─────────────────────────────────────────
@@ -42,6 +47,8 @@ router.post("/admin-create-professor", authMiddleware, adminMiddleware, async (r
       website,
       bio,
       customPassword,
+      password,
+      sendWelcomeEmail = true,
     } = req.body;
 
     const normalizedEmail = String(email || "").trim().toLowerCase();
@@ -54,8 +61,13 @@ router.post("/admin-create-professor", authMiddleware, adminMiddleware, async (r
       return res.status(400).json({ error: "An account already exists with this email address." });
     }
 
-    const temporaryPassword = customPassword && String(customPassword).trim()
-      ? String(customPassword).trim()
+    const suppliedPassword = customPassword || password;
+    if (suppliedPassword && String(suppliedPassword).trim().length < 8) {
+      return res.status(400).json({ error: "Password must be at least 8 characters long." });
+    }
+
+    const temporaryPassword = suppliedPassword && String(suppliedPassword).trim()
+      ? String(suppliedPassword).trim()
       : generateSecureTemporaryPassword();
 
     const passwordHash = await hashPassword(temporaryPassword);
@@ -86,29 +98,36 @@ router.post("/admin-create-professor", authMiddleware, adminMiddleware, async (r
     );
 
     // Send Onboarding Email
-    await sendMail({
-      to: normalizedEmail,
-      subject: "Welcome to FEP Portal — IIT Kanpur Faculty Account Created",
-      text: `Dear ${fullName},\n\nAn account has been created for you on the IIT Kanpur Foreign Exposure Programme portal.\n\nLogin Email: ${normalizedEmail}\nTemporary Password: ${temporaryPassword}\n\nPlease log in and update your password.`,
-      html: `
-        <div style="font-family: sans-serif; padding: 24px; background: #f8fafc; border-radius: 8px;">
-          <h2 style="color: #0f294a;">Foreign Exposure Programme — IIT Kanpur</h2>
-          <p>Dear ${fullName},</p>
-          <p>An account has been created for you on the IIT Kanpur Foreign Exposure Programme (FEP) portal.</p>
-          <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 16px; margin: 20px 0;">
-            <p style="margin: 0 0 8px 0;"><strong>Login Email:</strong> ${normalizedEmail}</p>
-            <p style="margin: 0;"><strong>Temporary Password:</strong> <code style="background: #e2e8f0; padding: 2px 8px; border-radius: 4px; font-weight: bold;">${temporaryPassword}</code></p>
+    let emailSent = false;
+    if (sendWelcomeEmail !== false) {
+      await sendMail({
+        to: normalizedEmail,
+        subject: "Welcome to FEP Portal — IIT Kanpur Faculty Account Created",
+        text: `Dear ${fullName},\n\nAn account has been created for you on the IIT Kanpur Foreign Exposure Programme portal.\n\nLogin Email: ${normalizedEmail}\nTemporary Password: ${temporaryPassword}\n\nPlease log in and update your password.`,
+        html: `
+          <div style="font-family: sans-serif; padding: 24px; background: #f8fafc; border-radius: 8px;">
+            <h2 style="color: #0f294a;">Foreign Exposure Programme — IIT Kanpur</h2>
+            <p>Dear ${escapeHtml(fullName)},</p>
+            <p>An account has been created for you on the IIT Kanpur Foreign Exposure Programme (FEP) portal.</p>
+            <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px; padding: 16px; margin: 20px 0;">
+              <p style="margin: 0 0 8px 0;"><strong>Login Email:</strong> ${escapeHtml(normalizedEmail)}</p>
+              <p style="margin: 0;"><strong>Temporary Password:</strong> <code style="background: #e2e8f0; padding: 2px 8px; border-radius: 4px; font-weight: bold;">${escapeHtml(temporaryPassword)}</code></p>
+            </div>
+            <p>You can use this portal to post research projects and evaluate applications from IIT Kanpur students.</p>
           </div>
-          <p>You can use this portal to post research projects and evaluate applications from IIT Kanpur students.</p>
-        </div>
-      `,
-    });
+        `,
+      });
+      emailSent = true;
+    }
 
     const createdRow = db.prepare("SELECT * FROM users WHERE id = ?").get(userId);
+    const formattedUser = formatUser(createdRow);
     return res.status(201).json({
       success: true,
-      user: formatUser(createdRow),
+      user: formattedUser,
+      professor: formattedUser,
       temporaryPassword,
+      emailSent,
     });
   } catch (error) {
     console.error("admin-create-professor error:", error);
@@ -147,7 +166,7 @@ router.post("/admin-reset-professor-password", authMiddleware, adminMiddleware, 
         <div style="font-family: sans-serif; padding: 20px;">
           <h3>Password Reset Notice</h3>
           <p>Your password has been reset by the FEP administrator.</p>
-          <p><strong>New Temporary Password:</strong> <code>${temporaryPassword}</code></p>
+          <p><strong>New Temporary Password:</strong> <code>${escapeHtml(temporaryPassword)}</code></p>
         </div>
       `,
     });
@@ -212,21 +231,102 @@ router.post("/admin-update-professor", authMiddleware, adminMiddleware, (req, re
 });
 
 // ─── ADMIN: BROADCAST ANNOUNCEMENT ───────────────────────────────────────────
+router.get("/announcements", authMiddleware, adminMiddleware, (req, res) => {
+  try {
+    const rows = db.prepare("SELECT * FROM announcements ORDER BY created_at DESC LIMIT 25").all();
+    return res.json(rows.map((r) => ({
+      id: r.id,
+      subject: r.subject,
+      message: r.message,
+      targetMode: r.target_mode,
+      targetSummary: r.target_summary,
+      recipientCount: r.recipient_count,
+      sentBy: r.sent_by,
+      createdAt: r.created_at,
+    })));
+  } catch (error) {
+    return sendServerError(res, error);
+  }
+});
+
 router.post("/broadcast-announcement", authMiddleware, adminMiddleware, async (req, res) => {
   try {
-    const { subject, message, targetRole } = req.body;
+    const {
+      subject,
+      message,
+      targetRole,
+      targetMode,
+      portalAudience,
+      projectId,
+      targetAudience,
+      recipientUids,
+    } = req.body;
     if (!subject || !message) {
       return res.status(400).json({ error: "Subject and message are required." });
     }
 
-    let sql = "SELECT email, full_name FROM users WHERE 1=1";
-    const params = [];
-    if (targetRole && ["student", "professor"].includes(targetRole)) {
-      sql += " AND role = ?";
-      params.push(targetRole);
+    const recipientsMap = new Map();
+    let targetSummary = "All Users";
+
+    if (targetMode === "custom_users" && Array.isArray(recipientUids)) {
+      targetSummary = "Selected Users";
+      if (recipientUids.length > 0) {
+        const placeholders = recipientUids.map(() => "?").join(",");
+        const rows = db
+          .prepare(`SELECT id, email, full_name FROM users WHERE id IN (${placeholders})`)
+          .all(...recipientUids);
+        rows.forEach((r) => {
+          if (r.email) recipientsMap.set(r.email.toLowerCase(), r);
+        });
+      }
+    } else if (targetMode === "project" && projectId) {
+      const project = db.prepare("SELECT * FROM projects WHERE id = ?").get(projectId);
+      if (!project) {
+        return res.status(404).json({ error: "Selected project not found." });
+      }
+      targetSummary = `${project.title} (${targetAudience || "all"})`;
+
+      if (targetAudience === "professor" || targetAudience === "both") {
+        const prof = db.prepare("SELECT id, email, full_name FROM users WHERE id = ?").get(project.created_by);
+        if (prof?.email) recipientsMap.set(prof.email.toLowerCase(), prof);
+      }
+
+      if (targetAudience !== "professor") {
+        const appRows = db
+          .prepare("SELECT student_email AS email, student_name AS full_name, status FROM applications WHERE project_id = ?")
+          .all(projectId);
+        appRows.forEach((a) => {
+          const matchesStatus =
+            !targetAudience ||
+            targetAudience === "all" ||
+            targetAudience === "both" ||
+            ((targetAudience === "applied" || targetAudience === "pending") && (!a.status || a.status === "applied" || a.status === "pending")) ||
+            a.status === targetAudience;
+          if (matchesStatus && a.email) {
+            recipientsMap.set(a.email.toLowerCase(), { email: a.email, full_name: a.full_name || "Applicant" });
+          }
+        });
+      }
+    } else {
+      let sql = "SELECT email, full_name FROM users WHERE 1=1";
+      const params = [];
+      let effectiveRole = targetRole;
+      if (!effectiveRole && targetMode === "portal_wide") {
+        if (portalAudience === "all_students") effectiveRole = "student";
+        else if (portalAudience === "all_professors") effectiveRole = "professor";
+      }
+      if (effectiveRole && ["student", "professor"].includes(effectiveRole)) {
+        sql += " AND role = ?";
+        params.push(effectiveRole);
+        targetSummary = effectiveRole === "student" ? "All Students" : "All Professors";
+      }
+      const rows = db.prepare(sql).all(...params);
+      rows.forEach((r) => {
+        if (r.email) recipientsMap.set(r.email.toLowerCase(), r);
+      });
     }
 
-    const recipients = db.prepare(sql).all(...params);
+    const recipients = Array.from(recipientsMap.values());
     let sentCount = 0;
 
     for (const r of recipients) {
@@ -238,10 +338,10 @@ router.post("/broadcast-announcement", authMiddleware, adminMiddleware, async (r
           html: `
             <div style="font-family: sans-serif; padding: 24px; background: #f8fafc;">
               <h2 style="color: #0f294a;">Foreign Exposure Programme Announcement</h2>
-              <p>Dear ${r.full_name},</p>
+              <p>Dear ${escapeHtml(r.full_name || "User")},</p>
               <div style="background: #ffffff; padding: 18px; border-radius: 6px; border: 1px solid #cbd5e1; margin: 16px 0;">
-                <h3 style="margin-top: 0;">${subject}</h3>
-                <p style="white-space: pre-wrap;">${message}</p>
+                <h3 style="margin-top: 0;">${escapeHtml(subject)}</h3>
+                <p style="white-space: pre-wrap;">${escapeHtml(message)}</p>
               </div>
             </div>
           `,
@@ -252,14 +352,48 @@ router.post("/broadcast-announcement", authMiddleware, adminMiddleware, async (r
       }
     }
 
-    return res.json({ success: true, sentCount, totalRecipients: recipients.length });
+    const announcementId = "ann_" + crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+    db.prepare(`
+      INSERT INTO announcements (id, subject, message, target_mode, target_summary, recipient_count, sent_by, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      announcementId,
+      subject,
+      message,
+      targetMode || "portal_wide",
+      targetSummary,
+      sentCount,
+      req.user.email,
+      new Date().toISOString()
+    );
+
+    return res.json({
+      success: true,
+      sentCount,
+      recipientCount: sentCount,
+      totalRecipients: recipients.length,
+    });
   } catch (error) {
     return sendServerError(res, error);
   }
 });
 
 // ─── ADMIN: PROFESSOR APPLICATIONS DIGEST ────────────────────────────────────
-router.post("/send-professor-digest", async (req, res) => {
+const digestAuthMiddleware = (req, res, next) => {
+  const configuredSecret = process.env.DIGEST_SECRET;
+  const providedSecret = req.headers["x-digest-secret"];
+  if (
+    configuredSecret &&
+    typeof providedSecret === "string" &&
+    providedSecret.length === configuredSecret.length &&
+    crypto.timingSafeEqual(Buffer.from(providedSecret), Buffer.from(configuredSecret))
+  ) {
+    return next();
+  }
+  return authMiddleware(req, res, () => adminMiddleware(req, res, next));
+};
+
+router.post("/send-professor-digest", digestAuthMiddleware, async (req, res) => {
   try {
     const unnotifiedApps = db.prepare(`
       SELECT * FROM applications
@@ -289,7 +423,7 @@ router.post("/send-professor-digest", async (req, res) => {
       const profApps = appsByProf[profId];
       const appsListHtml = profApps.map((a) => `
         <li style="margin-bottom: 8px;">
-          <strong>${a.student_name}</strong> (CPI: ${a.cpi || "N/A"}) — Project: <em>${a.project_title}</em>
+          <strong>${escapeHtml(a.student_name)}</strong> (CPI: ${escapeHtml(a.cpi || "N/A")}) — Project: <em>${escapeHtml(a.project_title)}</em>
         </li>
       `).join("");
 
@@ -300,7 +434,7 @@ router.post("/send-professor-digest", async (req, res) => {
         html: `
           <div style="font-family: sans-serif; padding: 24px; background: #f8fafc;">
             <h2 style="color: #0f294a;">Foreign Exposure Programme Digest</h2>
-            <p>Dear ${prof.full_name},</p>
+            <p>Dear ${escapeHtml(prof.full_name)},</p>
             <p>You have received <strong>${profApps.length}</strong> new approved applicant(s) for your projects:</p>
             <ul>${appsListHtml}</ul>
             <p>Please log in to the FEP portal to view resumes and take action.</p>

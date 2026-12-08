@@ -17,6 +17,7 @@ import AppShell from "../components/AppShell";
 import {
   broadcastAnnouncement,
   adminCreateProfessor,
+  openProtectedFile,
 } from "../services/api";
 import "../styles/admin.css";
 
@@ -277,10 +278,11 @@ const Admin = () => {
           emailSent: response.data.emailSent,
         });
 
-        if (response.data.professor) {
+        const createdProf = response.data.professor || response.data.user;
+        if (createdProf) {
           setUsers((prev) => [
-            response.data.professor,
-            ...prev.filter((u) => u.id !== response.data.professor.id),
+            createdProf,
+            ...prev.filter((u) => u.id !== createdProf.id),
           ]);
         }
         loadUsers();
@@ -542,21 +544,6 @@ const Admin = () => {
       });
       setSuccess(`Professor Decision status updated to ${newStatus}.`);
       await loadApplications();
-
-      // Notify student via email (non-blocking — email failure does not affect status update)
-      try {
-        const token = await auth.currentUser.getIdToken();
-        await fetch("https://us-central1-fep-iitk.cloudfunctions.net/api/notify-status-change", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ applicationId, newStatus }),
-        });
-      } catch (emailErr) {
-        console.warn("Could not send notification email:", emailErr);
-      }
     } catch (err) {
       console.error("Failed to update application status:", err);
       setError("Failed to update application status: " + err.message);
@@ -1546,25 +1533,23 @@ const Admin = () => {
 
                       <div className="admin-app-card-links" style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                         {app.resumeUrl && (
-                          <a
-                            href={app.resumeUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          <button
+                            type="button"
+                            onClick={() => openProtectedFile(app.resumeUrl)}
                             className="admin-link-view"
                           >
                             📄 View Resume
-                          </a>
+                          </button>
                         )}
                         {(app.documents || []).map((docItem, idx) => (
-                          <a
+                          <button
+                            type="button"
                             key={idx}
-                            href={docItem.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                            onClick={() => openProtectedFile(docItem.url)}
                             className="admin-link-view"
                           >
                             📎 {docItem.name || docItem.fileName || "Document"}
-                          </a>
+                          </button>
                         ))}
                       </div>
 

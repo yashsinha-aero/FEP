@@ -90,7 +90,7 @@ before(async () => {
     backend.stderr.on("data", (chunk) => { output += chunk; });
     backend.stdout.on("data", (chunk) => {
       output += chunk;
-      const match = output.match(/Server running on http:\/\/localhost:(\d+)/);
+      const match = output.match(/Server running on http:\/\/(?:localhost|0\.0\.0\.0):(\d+)/);
       if (match) {
         baseUrl = `http://127.0.0.1:${match[1]}`;
         clearTimeout(timeout);
@@ -300,4 +300,38 @@ test("server errors are logged but not disclosed to clients", async (t) => {
   assert.doesNotMatch(text, /SQLITE|secret_internal_table/);
   assert.deepEqual(JSON.parse(text), { error: "Internal server error" });
   assert.ok(logged.some((args) => args.some((arg) => arg instanceof Error)));
+});
+
+test("CORS rejects untrusted third-party origins", async () => {
+  const response = await fetch(`${baseUrl}/api/health`, {
+    headers: { Origin: "https://evil.example" },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("Access-Control-Allow-Origin"), null);
+});
+
+test("signup rejects admin role escalation", async () => {
+  const response = await fetch(`${baseUrl}/api/signup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: "attacker@iitk.ac.in",
+      role: "admin",
+      fullName: "Attacker",
+      password: "Password123!",
+    }),
+  });
+  assert.equal(response.status, 400);
+});
+
+test("send-professor-digest requires authentication or digest secret", async () => {
+  const response = await fetch(`${baseUrl}/api/send-professor-digest`, {
+    method: "POST",
+  });
+  assert.equal(response.status, 401);
+});
+
+test("uploaded file downloads require authentication", async () => {
+  const response = await fetch(`${baseUrl}/api/files/resumes/sample.pdf`);
+  assert.equal(response.status, 401);
 });

@@ -20,7 +20,7 @@ import {
 import AppShell from "../components/AppShell";
 import "../styles/projects.css";
 import "../styles/admin.css";
-import { notifyApplicationSubmitted } from "../services/api";
+import { notifyApplicationSubmitted, openProtectedFile } from "../services/api";
 
 const initialProjectForm = {
   title: "",
@@ -737,11 +737,15 @@ const Projects = () => {
         createdAt: serverTimestamp(),
       });
 
-      const token = await auth.currentUser.getIdToken();
-      await notifyApplicationSubmitted(token, {
-        applicationId: applicationRef.id,
-        origin: `${window.location.origin}/fep`,
-      });
+      try {
+        const token = await auth.currentUser.getIdToken();
+        await notifyApplicationSubmitted(token, {
+          applicationId: applicationRef.id,
+          origin: `${window.location.origin}/fep`,
+        });
+      } catch (notifyErr) {
+        console.warn("Application notification skipped:", notifyErr?.message || notifyErr);
+      }
 
       setApplyForm(initialApplyForm);
       setSelectedDocIds([]);
@@ -1229,14 +1233,13 @@ const Projects = () => {
                           <td className="text-right">
                             <div className="apps-actions-wrapper">
                               {app.resumeUrl && (
-                                <a
-                                  href={app.resumeUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
+                                <button
+                                  type="button"
+                                  onClick={() => openProtectedFile(app.resumeUrl)}
                                   className="btn-link"
                                 >
                                   View Resume
-                                </a>
+                                </button>
                               )}
                               <button
                                 type="button"

@@ -35,6 +35,17 @@ const AuthAction = () => {
     }
   }, [mode, oobCode, navigate]);
 
+  const isSafeContinueUrl = (target) => {
+    if (!target || typeof target !== "string") return false;
+    if (target.startsWith("/") && !target.startsWith("//")) return true;
+    try {
+      const parsed = new URL(target, window.location.origin);
+      return parsed.origin === window.location.origin;
+    } catch {
+      return false;
+    }
+  };
+
   const handleResetPassword = async (e) => {
     e.preventDefault();
 
@@ -59,7 +70,7 @@ const AuthAction = () => {
       setMessage("Password successfully reset.");
       
       setTimeout(() => {
-        if (continueUrl) {
+        if (isSafeContinueUrl(continueUrl)) {
           window.location.href = continueUrl;
         } else {
           navigate("/login");
@@ -82,7 +93,7 @@ const AuthAction = () => {
       setMessage("Email verified successfully.");
       
       setTimeout(() => {
-        if (continueUrl) {
+        if (isSafeContinueUrl(continueUrl)) {
           window.location.href = continueUrl;
         } else {
           navigate("/login");

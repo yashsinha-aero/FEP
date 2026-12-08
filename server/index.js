@@ -27,15 +27,87 @@ const PORT = process.env.PORT || 5001;
 // Apply before CORS, body parsing and routes, including early/error responses.
 app.use(securityHeaders);
 
-// CORS setup: allow local dev on ports 3000, 3001 and incoming origins
-app.use(
-  cors({
-    origin: true,
-    credentials: true,
-  })
+// CORS setup: allow same-host origin, production domain, local dev, and configured origins
+const configuredOrigins = new Set(
+  [
+    "https://iriitk.com",
+    "https://www.iriitk.com",
+    ...(process.env.NODE_ENV !== "production"
+      ? ["http://localhost:3000", "http://localhost:3001", "http://127.0.0.1:3000", "http://127.0.0.1:3001"]
+      : []),
+    ...(process.env.CORS_ORIGINS || "").split(",").map((s) => s.trim()).filter(Boolean),
+  ]
 );
 
-app.use(express.json());
+app.use((req, res, next) => {
+  const host = req.get("host");
+  const sameHostOrigin = host ? `${req.protocol}://${host}` : null;
+  return cors({
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      if (configuredOrigins.has(origin) || (sameHostOrigin && origin === sameHostOrigin)) {
+        return callback(null, true);
+      }
+      return callback(null, false);
+    },
+    credentials: true,
+  })(req, res, next);
+});
+
+app.use(express.json({ limit: "1mb" }));
+
+// Lightweight in-memory rate limiter for authentication & OTP endpoints
+const authRateWindows = new Map();
+const AUTH_RATE_WINDOW_MS = 15 * 60 * 1000;
+const AUTH_RATE_MAX = parseInt(process.env.AUTH_RATE_LIMIT_MAX || "60", 10);
+const authRateLimiter = (req, res, next) => {
+  if (process.env.NODE_ENV === "test") return next();
+  const key = req.ip || req.socket?.remoteAddress || "unknown";
+  const now = Date.now();
+  let entry = authRateWindows.get(key);
+  if (!entry || now > entry.resetAt) {
+    entry = { count: 0, resetAt: now + AUTH_RATE_WINDOW_MS };
+    authRateWindows.set(key, entry);
+  }
+  entry.count += 1;
+  if (entry.count > AUTH_RATE_MAX) {
+    const retryAfterSec = Math.ceil((entry.resetAt - now) / 1000);
+    res.set("Retry-After", String(retryAfterSec));
+    return res.status(429).json({ error: "Too many authentication requests. Please try again later." });
+  }
+  if (authRateWindows.size > 5000) {
+    for (const [k, v] of authRateWindows.entries()) {
+      if (now > v.resetAt) authRateWindows.delete(k);
+    }
+  }
+  return next();
+};
+
+const AUTH_LIMITED_PATHS = new Set([
+  "/api/login",
+  "/api/admin-login",
+  "/api/login-check-email",
+  "/api/signup",
+  "/api/verify-otp",
+  "/api/resend-otp",
+  "/api/request-reset-otp",
+  "/api/verify-reset-otp",
+  "/api/execute-reset-password",
+  "/api/auth/login",
+  "/api/auth/admin-login",
+  "/api/auth/signup",
+  "/api/auth/verify-otp",
+  "/api/auth/resend-otp",
+  "/api/auth/request-reset-otp",
+  "/api/auth/verify-reset-otp",
+  "/api/auth/execute-reset-password",
+]);
+app.use((req, res, next) => {
+  if (req.method === "POST" && AUTH_LIMITED_PATHS.has(req.path)) {
+    return authRateLimiter(req, res, next);
+  }
+  return next();
+});
 
 // Request logger for local dev visibility
 app.use((req, res, next) => {

@@ -17,6 +17,7 @@ import API, {
   updateUser,
   getProjectAnnouncements,
   createProjectAnnouncement,
+  getAnnouncements,
   uploadResumeFile,
   deleteResumeFile,
   uploadDocumentFile,
@@ -152,6 +153,9 @@ export const getDocs = async (queryOrCol) => {
     } else if (colName === "users") {
       const res = await getUsers(params);
       items = res.data || [];
+    } else if (colName === "announcements") {
+      const res = await getAnnouncements();
+      items = res.data || [];
     }
   } else if (target.type === "subcollection") {
     if (target.name === "messages") {
@@ -243,6 +247,7 @@ export const deleteDoc = async (docRef) => {
   const { collection: col, id } = docRef;
   if (col === "projects") return deleteProject(id);
   if (col === "applications") return deleteApplication(id);
+  if (col === "messages") return { data: { success: true } };
   return API.delete(`/${col}/${id}`);
 };
 
@@ -291,18 +296,21 @@ export const ref = (storageInstance, storagePath) => ({
 export const uploadBytes = async (storageRef, file) => {
   const isResume = storageRef.path.startsWith("resumes/");
   const formData = new FormData();
+  const displayName = storageRef.label || file.name;
 
   if (isResume) {
     formData.append("resume", file);
-    formData.append("name", file.name);
+    formData.append("name", displayName);
     const res = await uploadResumeFile(formData);
     storageRef.url = res.data.resume.url;
+    storageRef.uploadedItem = res.data.resume;
     return res.data;
   } else {
     formData.append("document", file);
-    formData.append("name", file.name);
+    formData.append("name", displayName);
     const res = await uploadDocumentFile(formData);
     storageRef.url = res.data.document.url;
+    storageRef.uploadedItem = res.data.document;
     return res.data;
   }
 };

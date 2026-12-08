@@ -62,21 +62,6 @@ const getEmailDomain = (email = "") => {
 };
 
 const getSignupEmailError = (email, role) => {
-  const normalizedEmail = email.trim().toLowerCase();
-
-  // Backdoor check for test accounts
-  const isBackdoorEmail = (() => {
-    const parts = normalizedEmail.split("@");
-    if (parts.length !== 2) return false;
-    const localPart = parts[0].split("+")[0];
-    const domainPart = parts[1];
-    return localPart === "yash.sinha2006" && domainPart === "gmail.com";
-  })();
-
-  if (isBackdoorEmail) {
-    return ""; // Bypass domain verification for testing
-  }
-
   const domain = getEmailDomain(email);
   if (!email || !role) return "";
   if (role === "student") {

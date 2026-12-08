@@ -2,7 +2,7 @@ const express = require("express");
 const crypto = require("crypto");
 const { db, formatApplication } = require("../db");
 const { authMiddleware } = require("../auth");
-const { sendMail, SENDER_EMAIL } = require("../mailer");
+const { sendMail, escapeHtml } = require("../mailer");
 const { sendServerError } = require("../httpErrors");
 
 const router = express.Router();
@@ -113,6 +113,10 @@ router.post("/", authMiddleware, async (req, res) => {
       return res.status(404).json({ error: "Project not found." });
     }
 
+    if (project.publishing_status !== "approved") {
+      return res.status(400).json({ error: "This project is not open for applications." });
+    }
+
     if (project.status === "closed") {
       return res.status(400).json({ error: "This project is closed for applications." });
     }
@@ -203,10 +207,10 @@ router.put("/:id/status", authMiddleware, async (req, res) => {
           html: `
             <div style="font-family: sans-serif; padding: 24px; background: #f8fafc;">
               <h2 style="color: #0f294a;">Foreign Exposure Programme</h2>
-              <p>Dear ${appRow.student_name},</p>
-              <p>Your application status for <strong>${appRow.project_title}</strong> under Professor <strong>${appRow.professor_name}</strong> has been updated to:</p>
+              <p>Dear ${escapeHtml(appRow.student_name)},</p>
+              <p>Your application status for <strong>${escapeHtml(appRow.project_title)}</strong> under Professor <strong>${escapeHtml(appRow.professor_name)}</strong> has been updated to:</p>
               <div style="padding: 16px; background: #ffffff; border-radius: 6px; text-align: center; margin: 16px 0; border: 1px solid #e2e8f0;">
-                <h3 style="color: #0284c7; text-transform: uppercase; margin: 0;">${status}</h3>
+                <h3 style="color: #0284c7; text-transform: uppercase; margin: 0;">${escapeHtml(status)}</h3>
               </div>
             </div>
           `,
@@ -242,6 +246,59 @@ router.put("/:id/admin-approval", authMiddleware, (req, res) => {
     db.prepare(`
       UPDATE applications SET admin_approval_status = ?, updated_at = ? WHERE id = ?
     `).run(adminApprovalStatus, now, id);
+
+    const updatedRow = db.prepare("SELECT * FROM applications WHERE id = ?").get(id);
+    return res.json(formatApplication(updatedRow));
+  } catch (error) {
+    return sendServerError(res, error);
+  }
+});
+
+// ─── UPDATE APPLICATION MESSAGING METADATA ───────────────────────────────────
+router.put("/:id", authMiddleware, (req, res) => {
+  try {
+    const { id } = req.params;
+    const user = req.user;
+    const appRow = db.prepare("SELECT * FROM applications WHERE id = ?").get(id);
+
+    if (!appRow) {
+      return res.status(404).json({ error: "Application not found." });
+    }
+
+    const isAdmin = user.isAdmin || user.role === "admin";
+    const isProfessorOwner = appRow.professor_id === user.id;
+    const isParticipant = appRow.student_id === user.id || isProfessorOwner;
+
+    if (!isAdmin && !isParticipant) {
+      return res.status(403).json({ error: "Forbidden: You cannot update this application." });
+    }
+
+    const updates = req.body || {};
+    let messagingEnabled = appRow.messaging_enabled;
+    if (updates.messagingEnabled !== undefined) {
+      if (!isProfessorOwner && !isAdmin) {
+        return res.status(403).json({ error: "Only the faculty supervisor or admin can toggle messaging." });
+      }
+      messagingEnabled = updates.messagingEnabled ? 1 : 0;
+    }
+
+    const lastMessageAt =
+      updates.lastMessageAt !== undefined ? String(updates.lastMessageAt) : appRow.last_message_at;
+    const unreadForProfessor =
+      updates.unreadForProfessor !== undefined ? (updates.unreadForProfessor ? 1 : 0) : appRow.unread_for_professor;
+    const unreadForStudent =
+      updates.unreadForStudent !== undefined ? (updates.unreadForStudent ? 1 : 0) : appRow.unread_for_student;
+
+    const now = new Date().toISOString();
+    db.prepare(`
+      UPDATE applications SET
+        messaging_enabled = ?,
+        last_message_at = ?,
+        unread_for_professor = ?,
+        unread_for_student = ?,
+        updated_at = ?
+      WHERE id = ?
+    `).run(messagingEnabled, lastMessageAt, unreadForProfessor, unreadForStudent, now, id);
 
     const updatedRow = db.prepare("SELECT * FROM applications WHERE id = ?").get(id);
     return res.json(formatApplication(updatedRow));
@@ -369,6 +426,17 @@ router.post("/:id/messages/read", authMiddleware, (req, res) => {
   try {
     const { id } = req.params;
     const user = req.user;
+    const appRow = db.prepare("SELECT * FROM applications WHERE id = ?").get(id);
+
+    if (!appRow) {
+      return res.status(404).json({ error: "Application not found." });
+    }
+
+    const isAdmin = user.isAdmin || user.role === "admin";
+    const isParticipant = appRow.student_id === user.id || appRow.professor_id === user.id;
+    if (!isAdmin && !isParticipant) {
+      return res.status(403).json({ error: "Forbidden: Access denied." });
+    }
 
     // Mark messages sent by others as read
     db.prepare(`

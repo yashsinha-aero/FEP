@@ -156,7 +156,41 @@ db.exec(`
     data TEXT,
     created_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS announcements (
+    id TEXT PRIMARY KEY,
+    subject TEXT NOT NULL,
+    message TEXT NOT NULL,
+    target_mode TEXT,
+    target_summary TEXT,
+    recipient_count INTEGER DEFAULT 0,
+    sent_by TEXT,
+    created_at TEXT NOT NULL
+  );
 `);
+
+// Safe incremental column migrations for existing SQLite databases
+const ensureColumn = (table, column, definition) => {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!cols.includes(column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+};
+
+ensureColumn("projects", "metadata", "TEXT DEFAULT '{}'");
+ensureColumn("applications", "messaging_enabled", "INTEGER DEFAULT 0");
+ensureColumn("applications", "last_message_at", "TEXT");
+ensureColumn("applications", "unread_for_professor", "INTEGER DEFAULT 0");
+ensureColumn("applications", "unread_for_student", "INTEGER DEFAULT 0");
+
+const safeJsonParse = (raw, fallback) => {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+};
 
 // Helper to format SQLite row into frontend-compatible user object
 function formatUser(row) {
@@ -180,8 +214,8 @@ function formatUser(row) {
     designation: row.designation || null,
     bio: row.bio || null,
     website: row.website || null,
-    resumes: row.resumes ? JSON.parse(row.resumes) : [],
-    documents: row.documents ? JSON.parse(row.documents) : [],
+    resumes: safeJsonParse(row.resumes, []),
+    documents: safeJsonParse(row.documents, []),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -190,14 +224,19 @@ function formatUser(row) {
 // Helper to format SQLite row into frontend-compatible project object
 function formatProject(row) {
   if (!row) return null;
+  const meta = safeJsonParse(row.metadata, {});
+  const departments = safeJsonParse(row.departments, []);
   return {
+    ...meta,
     id: row.id,
     title: row.title,
     description: row.description || "",
     department: row.department || "",
-    departments: row.departments ? JSON.parse(row.departments) : [],
+    departments,
     stipend: row.stipend || "",
+    compensation: meta.compensation || row.stipend || "",
     duration: row.duration || "",
+    timeline: meta.timeline || row.duration || "",
     deadline: row.deadline || "",
     requirements: row.requirements || "",
     qualifications: row.qualifications || "",
@@ -227,12 +266,16 @@ function formatApplication(row) {
     experience: row.experience || "",
     coverNote: row.cover_note || "",
     resumeUrl: row.resume_url || null,
-    documents: row.documents ? JSON.parse(row.documents) : [],
+    documents: safeJsonParse(row.documents, []),
     professorId: row.professor_id,
     professorName: row.professor_name || "",
     professorEmail: row.professor_email || "",
     status: row.status,
     adminApprovalStatus: row.admin_approval_status,
+    messagingEnabled: Boolean(row.messaging_enabled),
+    lastMessageAt: row.last_message_at || null,
+    unreadForProfessor: Boolean(row.unread_for_professor),
+    unreadForStudent: Boolean(row.unread_for_student),
     notificationEmailSent: Boolean(row.notification_email_sent),
     notificationEmailSentAt: row.notification_email_sent_at || null,
     createdAt: row.created_at,

@@ -17,7 +17,14 @@ const ALLOWED_INSTITUTE_DOMAIN_LABELS = [
   "edu", "ac", "int", "dk", "de", "ch", "se", "no", "fi", "nl", "be", "fr", "ca", "it", "es", "at"
 ];
 
-const generateOtp = () => Math.floor(100000 + Math.random() * 900000).toString();
+const generateOtp = () => crypto.randomInt(100000, 1000000).toString();
+
+const safeHashEqual = (aHex, bHex) => {
+  if (typeof aHex !== "string" || typeof bHex !== "string" || aHex.length !== bHex.length) {
+    return false;
+  }
+  return crypto.timingSafeEqual(Buffer.from(aHex, "hex"), Buffer.from(bHex, "hex"));
+};
 
 const getEmailDomain = (email = "") => {
   const parts = email.trim().toLowerCase().split("@");
@@ -27,19 +34,13 @@ const getEmailDomain = (email = "") => {
 
 const validateSignupEmail = (email, role) => {
   const normalizedEmail = String(email || "").trim().toLowerCase();
-
-  // Backdoor check for test accounts
-  const parts = normalizedEmail.split("@");
-  if (parts.length === 2) {
-    const localPart = parts[0].split("+")[0];
-    const domainPart = parts[1];
-    if (localPart === "yash.sinha2006" && domainPart === "gmail.com") {
-      return null;
-    }
-  }
-
   const domain = getEmailDomain(normalizedEmail);
+
   if (!normalizedEmail || !role) return "Email and role are required.";
+
+  if (!["student", "professor"].includes(role)) {
+    return "Invalid account role.";
+  }
 
   if (role === "student") {
     return domain === STUDENT_EMAIL_DOMAIN
@@ -47,17 +48,13 @@ const validateSignupEmail = (email, role) => {
       : "Students can sign up only with @iitk.ac.in.";
   }
 
-  if (role === "professor") {
-    const domainParts = domain.split(".");
-    const isEducational = domainParts.some((part) =>
-      ALLOWED_INSTITUTE_DOMAIN_LABELS.includes(part)
-    );
-    return isEducational
-      ? null
-      : "Professors can sign up only with an institutional email (e.g. .edu, .ac, .dk).";
-  }
-
-  return null;
+  const domainParts = domain.split(".");
+  const isEducational = domainParts.some((part) =>
+    ALLOWED_INSTITUTE_DOMAIN_LABELS.includes(part)
+  );
+  return isEducational
+    ? null
+    : "Professors can sign up only with an institutional email (e.g. .edu, .ac, .dk).";
 };
 
 // ─── SIGNUP / REGISTER ───────────────────────────────────────────────────────
@@ -71,6 +68,14 @@ router.post("/signup", async (req, res) => {
       return res.status(400).json({ error: emailError });
     }
 
+    if (!fullName || !String(fullName).trim()) {
+      return res.status(400).json({ error: "Full name is required." });
+    }
+
+    if (!password || String(password).length < 8) {
+      return res.status(400).json({ error: "Password must be at least 8 characters long." });
+    }
+
     // Check if user already exists
     const existingUser = db.prepare("SELECT * FROM users WHERE email = ?").get(normalizedEmail);
     if (existingUser && existingUser.email_verified) {
@@ -82,13 +87,19 @@ router.post("/signup", async (req, res) => {
     const expiresAt = Date.now() + 10 * 60 * 1000;
     const resendAllowedAt = Date.now() + 60 * 1000;
 
-    // Store OTP & pending signup data in SQLite
+    // Store OTP & pending signup data in SQLite (only allow safe profile fields)
     const signupData = {
-      fullName,
+      fullName: String(fullName).trim(),
       email: normalizedEmail,
-      password,
+      password: String(password),
       role,
-      ...rest,
+      institute: rest.institute ? String(rest.institute).trim() : null,
+      roll: rest.roll ? String(rest.roll).trim() : null,
+      programme: rest.programme ? String(rest.programme).trim() : null,
+      department1: rest.department1 ? String(rest.department1).trim() : null,
+      department2: rest.department2 ? String(rest.department2).trim() : null,
+      interest: rest.interest ? String(rest.interest).trim() : null,
+      phone: rest.phone ? String(rest.phone).trim() : null,
     };
 
     db.prepare(`
@@ -130,7 +141,7 @@ router.post("/signup", async (req, res) => {
 // ─── VERIFY OTP & CREATE ACCOUNT ─────────────────────────────────────────────
 router.post("/verify-otp", async (req, res) => {
   try {
-    const { email, otp, signupData: rawSignupData } = req.body;
+    const { email, otp } = req.body;
     const normalizedEmail = String(email || "").trim().toLowerCase();
 
     const otpRow = db.prepare("SELECT * FROM otps WHERE id = ? AND type = 'email_verify'").get(normalizedEmail);
@@ -146,15 +157,20 @@ router.post("/verify-otp", async (req, res) => {
       return res.status(400).json({ error: "Too many failed attempts. Please request a new code." });
     }
 
-    const inputHash = crypto.createHash("sha256").update(String(otp).trim()).digest("hex");
-    if (inputHash !== otpRow.otp_hash) {
+    const inputHash = crypto.createHash("sha256").update(String(otp || "").trim()).digest("hex");
+    if (!safeHashEqual(inputHash, otpRow.otp_hash)) {
       db.prepare("UPDATE otps SET attempts = attempts + 1 WHERE id = ?").run(normalizedEmail);
       return res.status(400).json({ error: "Invalid OTP code." });
     }
 
-    const signupData = rawSignupData || (otpRow.data ? JSON.parse(otpRow.data) : null);
-    if (!signupData) {
-      return res.status(400).json({ error: "Signup details missing. Please register again." });
+    // Authoritatively use server-stored signupData from /signup (never trust client-supplied role)
+    const signupData = otpRow.data ? JSON.parse(otpRow.data) : null;
+    if (!signupData || !["student", "professor"].includes(signupData.role)) {
+      return res.status(400).json({ error: "Signup details missing or invalid. Please register again." });
+    }
+    const emailError = validateSignupEmail(normalizedEmail, signupData.role);
+    if (emailError) {
+      return res.status(400).json({ error: emailError });
     }
 
     // Hash password with bcrypt
@@ -424,8 +440,13 @@ router.post("/verify-reset-otp", async (req, res) => {
       return res.status(400).json({ error: "Reset code expired." });
     }
 
-    const inputHash = crypto.createHash("sha256").update(String(otp).trim()).digest("hex");
-    if (inputHash !== otpRow.otp_hash) {
+    if (otpRow.attempts >= 5) {
+      return res.status(400).json({ error: "Too many failed attempts. Please request a new reset code." });
+    }
+
+    const inputHash = crypto.createHash("sha256").update(String(otp || "").trim()).digest("hex");
+    if (!safeHashEqual(inputHash, otpRow.otp_hash)) {
+      db.prepare("UPDATE otps SET attempts = attempts + 1 WHERE id = ?").run(normalizedEmail);
       return res.status(400).json({ error: "Invalid verification code." });
     }
 
@@ -446,7 +467,7 @@ router.post("/execute-reset-password", async (req, res) => {
     const { email, resetToken, newPassword } = req.body;
     const normalizedEmail = String(email || "").trim().toLowerCase();
 
-    if (!newPassword || newPassword.length < 8) {
+    if (!newPassword || String(newPassword).length < 8) {
       return res.status(400).json({ error: "Password must be at least 8 characters long." });
     }
 
@@ -456,7 +477,15 @@ router.post("/execute-reset-password", async (req, res) => {
     }
 
     const parsedData = JSON.parse(otpRow.data);
-    if (parsedData.resetToken !== resetToken) {
+    if (
+      !parsedData.verifiedAt ||
+      Date.now() - parsedData.verifiedAt > 15 * 60 * 1000
+    ) {
+      db.prepare("DELETE FROM otps WHERE id = ?").run(normalizedEmail);
+      return res.status(400).json({ error: "Reset session expired. Please request a new code." });
+    }
+
+    if (!safeHashEqual(String(resetToken || ""), String(parsedData.resetToken || ""))) {
       return res.status(400).json({ error: "Invalid reset token." });
     }
 
@@ -510,8 +539,17 @@ router.post("/delete-account", authMiddleware, async (req, res) => {
       return res.status(400).json({ error: "No deletion request found." });
     }
 
-    const inputHash = crypto.createHash("sha256").update(String(code).trim()).digest("hex");
-    if (inputHash !== otpRow.otp_hash) {
+    if (Date.now() > otpRow.expires_at) {
+      return res.status(400).json({ error: "Deletion code expired. Please request a new code." });
+    }
+
+    if (otpRow.attempts >= 5) {
+      return res.status(400).json({ error: "Too many failed attempts. Please request a new code." });
+    }
+
+    const inputHash = crypto.createHash("sha256").update(String(code || "").trim()).digest("hex");
+    if (!safeHashEqual(inputHash, otpRow.otp_hash)) {
+      db.prepare("UPDATE otps SET attempts = attempts + 1 WHERE id = ?").run(userEmail);
       return res.status(400).json({ error: "Invalid deletion confirmation code." });
     }
 

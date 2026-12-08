@@ -19,7 +19,7 @@ import {
   deleteObject,
 } from "../firebase";
 import AppShell from "../components/AppShell";
-import { deleteAccount, requestDeleteCode } from "../services/api";
+import { deleteAccount, requestDeleteCode, openProtectedFile } from "../services/api";
 import "../styles/profile.css";
 
 const editableFields = [
@@ -294,6 +294,7 @@ const Profile = () => {
       const timestamp = Date.now();
       const storagePath = `resumes/${user.uid}/profile/${timestamp}-${resumeFile.name}`;
       const fileRef = ref(storage, storagePath);
+      fileRef.label = resumeName.trim();
       await uploadBytes(fileRef, resumeFile);
       const downloadUrl = await getDownloadURL(fileRef);
 
@@ -301,9 +302,9 @@ const Profile = () => {
       const currentResumes = profile?.resumes || [];
       const newResume = {
         name: resumeName.trim(),
-        url: downloadUrl,
-        storagePath: storagePath,
-        uploadedAt: new Date().toISOString(),
+        url: fileRef.uploadedItem?.url || downloadUrl,
+        storagePath: fileRef.uploadedItem?.storagePath || storagePath,
+        uploadedAt: fileRef.uploadedItem?.uploadedAt || new Date().toISOString(),
         approvalStatus: "approved",
       };
       
@@ -384,18 +385,19 @@ const Profile = () => {
       const cleanName = docFile.name.replace(/[^a-zA-Z0-9.-]/g, "_");
       const storagePath = `documents/${user.uid}/profile/${timestamp}-${cleanName}`;
       const fileRef = ref(storage, storagePath);
+      fileRef.label = docName.trim();
       await uploadBytes(fileRef, docFile);
       const downloadUrl = await getDownloadURL(fileRef);
 
       const userRef = doc(db, "users", user.uid);
       const currentDocs = profile?.documents || [];
       const newDoc = {
-        id: `${timestamp}-${Math.random().toString(36).substr(2, 9)}`,
+        id: fileRef.uploadedItem?.id || `${timestamp}-${Math.random().toString(36).substr(2, 9)}`,
         name: docName.trim(),
         fileName: docFile.name,
-        url: downloadUrl,
-        storagePath: storagePath,
-        uploadedAt: new Date().toISOString(),
+        url: fileRef.uploadedItem?.url || downloadUrl,
+        storagePath: fileRef.uploadedItem?.storagePath || storagePath,
+        uploadedAt: fileRef.uploadedItem?.uploadedAt || new Date().toISOString(),
       };
 
       const updatedDocs = [...currentDocs, newDoc];
@@ -553,14 +555,13 @@ const Profile = () => {
                                   </div>
                                 </div>
                                 <div className="resume-item-actions">
-                                  <a
-                                    href={resume.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
+                                  <button
+                                    type="button"
+                                    onClick={() => openProtectedFile(resume.url)}
                                     className="resume-action-view"
                                   >
                                     View
-                                  </a>
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => handleRemoveResume(resume)}
@@ -644,14 +645,13 @@ const Profile = () => {
                                   </div>
                                 </div>
                                 <div className="resume-item-actions">
-                                  <a
-                                    href={docItem.url}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
+                                  <button
+                                    type="button"
+                                    onClick={() => openProtectedFile(docItem.url)}
                                     className="resume-action-view"
                                   >
                                     View
-                                  </a>
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => handleRemoveDoc(docItem)}

@@ -52,11 +52,19 @@ const Login = () => {
       setSuccess(true);
 
       setTimeout(() => {
-        const from = redirect || location.state?.from?.pathname || "/dashboard";
-        navigate(from, { replace: true });
+        const candidate = redirect || location.state?.from?.pathname || "/dashboard";
+        const safeFrom =
+          typeof candidate === "string" && candidate.startsWith("/") && !candidate.startsWith("//")
+            ? candidate
+            : "/dashboard";
+        navigate(safeFrom, { replace: true });
       }, 2000);
     } catch (err) {
-      setError(err.response?.data?.error || "Invalid credentials.");
+      if (!err.response) {
+        setError("Unable to reach the server. Please ensure the backend is running.");
+      } else {
+        setError(err.response?.data?.error || "Invalid credentials.");
+      }
       setLoading(false);
     }
   };

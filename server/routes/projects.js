@@ -18,13 +18,18 @@ router.get("/", optionalAuthMiddleware, (req, res) => {
     const params = [];
 
     // Access control on publishing status:
-    // If not admin and not filtering by own created projects, non-admin users only see approved projects
+    // Non-admins can only view non-approved projects when viewing their own created projects
     if (createdBy) {
       query += " AND created_by = ?";
       params.push(createdBy);
-      if (publishingStatus) {
-        query += " AND publishing_status = ?";
-        params.push(publishingStatus);
+      const isSelfCreator = Boolean(user && user.id === createdBy);
+      if (isUserAdmin || isSelfCreator) {
+        if (publishingStatus) {
+          query += " AND publishing_status = ?";
+          params.push(publishingStatus);
+        }
+      } else {
+        query += " AND publishing_status = 'approved'";
       }
     } else if (isUserAdmin) {
       if (publishingStatus) {
@@ -63,12 +68,47 @@ router.get("/:id", optionalAuthMiddleware, (req, res) => {
       return res.status(404).json({ error: "Project not found." });
     }
 
+    const user = req.user;
+    const isAdmin = Boolean(user && (user.isAdmin || user.role === "admin"));
+    const isOwner = Boolean(user && row.created_by === user.id);
+    if (row.publishing_status !== "approved" && !isAdmin && !isOwner) {
+      return res.status(403).json({ error: "Project is not publicly available." });
+    }
+
     const project = formatProject(row);
     return res.json(project);
   } catch (error) {
     return sendServerError(res, error);
   }
 });
+
+const PROJECT_META_KEYS = [
+  "stipendType",
+  "stipendMin",
+  "stipendMax",
+  "compensation",
+  "expenseSupport",
+  "expenseSupportOther",
+  "timeCommitment",
+  "timeline",
+  "openings",
+  "cpiRequirement",
+  "priorExperience",
+  "eligibleYears",
+  "requiredDocuments",
+  "openToAll",
+  "optionalTags",
+];
+
+const extractProjectMetadata = (body, existingMeta = {}) => {
+  const meta = { ...existingMeta };
+  for (const key of PROJECT_META_KEYS) {
+    if (body[key] !== undefined) {
+      meta[key] = body[key];
+    }
+  }
+  return meta;
+};
 
 // ─── CREATE PROJECT (Professors Only) ─────────────────────────────────────────
 router.post("/", authMiddleware, (req, res) => {
@@ -84,11 +124,14 @@ router.post("/", authMiddleware, (req, res) => {
       department,
       departments,
       stipend,
+      compensation,
       duration,
+      timeline,
       deadline,
       requirements,
       qualifications,
       location,
+      status,
     } = req.body;
 
     if (!title || !title.trim()) {
@@ -101,30 +144,34 @@ router.post("/", authMiddleware, (req, res) => {
     const deptsJson = Array.isArray(departments)
       ? JSON.stringify(departments)
       : JSON.stringify(department ? [department] : []);
+    const metadataJson = JSON.stringify(extractProjectMetadata(req.body));
+    const safeStatus = ["open", "closed"].includes(status) ? status : "open";
 
     db.prepare(`
       INSERT INTO projects (
         id, title, description, department, departments, stipend, duration,
         deadline, requirements, qualifications, location, status,
         publishing_status, created_by, created_by_name, created_by_email,
-        created_by_institute, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 'pending', ?, ?, ?, ?, ?, ?)
+        created_by_institute, metadata, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)
     `).run(
       projectId,
       title.trim(),
       description || "",
       department || "",
       deptsJson,
-      stipend || "",
-      duration || "",
+      stipend || compensation || "",
+      duration || timeline || "",
       deadline || "",
       requirements || "",
       qualifications || "",
       location || "",
+      safeStatus,
       user.id,
       user.fullName || user.displayName || "",
       user.email,
       user.institute || "",
+      metadataJson,
       now,
       now
     );
@@ -166,8 +213,20 @@ router.put("/:id", authMiddleware, (req, res) => {
     // Only admins can change publishingStatus
     let publishingStatus = existing.publishing_status;
     if (isAdmin && updates.publishingStatus !== undefined) {
+      if (!["pending", "approved", "rejected"].includes(updates.publishingStatus)) {
+        return res.status(400).json({ error: "Invalid publishingStatus." });
+      }
       publishingStatus = updates.publishingStatus;
     }
+
+    if (updates.status !== undefined && !["open", "closed"].includes(updates.status)) {
+      return res.status(400).json({ error: "Invalid project status." });
+    }
+
+    const existingMeta = existing.metadata ? JSON.parse(existing.metadata) : {};
+    const newMetaJson = JSON.stringify(extractProjectMetadata(updates, existingMeta));
+    const nextStipend = updates.stipend !== undefined ? updates.stipend : (updates.compensation !== undefined ? updates.compensation : null);
+    const nextDuration = updates.duration !== undefined ? updates.duration : (updates.timeline !== undefined ? updates.timeline : null);
 
     db.prepare(`
       UPDATE projects SET
@@ -183,6 +242,7 @@ router.put("/:id", authMiddleware, (req, res) => {
         location = coalesce(?, location),
         status = coalesce(?, status),
         publishing_status = ?,
+        metadata = ?,
         updated_at = ?
       WHERE id = ?
     `).run(
@@ -190,14 +250,15 @@ router.put("/:id", authMiddleware, (req, res) => {
       updates.description !== undefined ? updates.description : null,
       updates.department !== undefined ? updates.department : null,
       newDepts,
-      updates.stipend !== undefined ? updates.stipend : null,
-      updates.duration !== undefined ? updates.duration : null,
+      nextStipend,
+      nextDuration,
       updates.deadline !== undefined ? updates.deadline : null,
       updates.requirements !== undefined ? updates.requirements : null,
       updates.qualifications !== undefined ? updates.qualifications : null,
       updates.location !== undefined ? updates.location : null,
       updates.status !== undefined ? updates.status : null,
       publishingStatus,
+      newMetaJson,
       now,
       id
     );
@@ -236,9 +297,18 @@ router.delete("/:id", authMiddleware, (req, res) => {
 });
 
 // ─── PROJECT ANNOUNCEMENTS ───────────────────────────────────────────────────
-router.get("/:id/announcements", (req, res) => {
+router.get("/:id/announcements", authMiddleware, (req, res) => {
   try {
     const { id } = req.params;
+    const project = db.prepare("SELECT id, created_by, publishing_status FROM projects WHERE id = ?").get(id);
+    if (!project) {
+      return res.status(404).json({ error: "Project not found." });
+    }
+    const isAdmin = Boolean(req.user && (req.user.isAdmin || req.user.role === "admin"));
+    const isOwner = Boolean(req.user && project.created_by === req.user.id);
+    if (project.publishing_status !== "approved" && !isAdmin && !isOwner) {
+      return res.status(403).json({ error: "Access denied." });
+    }
     const rows = db.prepare(`
       SELECT * FROM project_announcements WHERE project_id = ? ORDER BY created_at DESC
     `).all(id);

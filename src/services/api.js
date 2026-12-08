@@ -117,6 +117,8 @@ export const deleteDocumentFile = (payload) =>
   API.delete("/upload/document", { data: payload });
 
 // ─── ADMIN ENDPOINTS ─────────────────────────────────────────────────────────
+export const getAnnouncements = () => API.get("/announcements");
+
 export const notifyApplicationSubmitted = (token, data) =>
   API.post("/notify-application", data, token ? { headers: { Authorization: `Bearer ${token}` } } : {});
 
@@ -131,5 +133,28 @@ export const adminResetProfessorPassword = (token, data) =>
 
 export const adminUpdateProfessor = (token, data) =>
   API.post("/admin-update-professor", data, token ? { headers: { Authorization: `Bearer ${token}` } } : {});
+
+export const openProtectedFile = async (fileUrl) => {
+  if (!fileUrl) return;
+  const match = String(fileUrl).match(/\/api\/(files\/(?:resumes|documents)\/[^?#]+)/);
+  if (!match) {
+    if (/^https?:\/\//i.test(fileUrl)) {
+      window.open(fileUrl, "_blank", "noopener,noreferrer");
+    }
+    return;
+  }
+
+  const res = await API.get(`/${match[1]}`, { responseType: "blob" });
+  const blobUrl = URL.createObjectURL(res.data);
+  const opened = window.open(blobUrl, "_blank", "noopener,noreferrer");
+  if (!opened) {
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.click();
+  }
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+};
 
 export default API;
