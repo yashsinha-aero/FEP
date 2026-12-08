@@ -2,6 +2,7 @@ const express = require("express");
 const crypto = require("crypto");
 const { db, formatProject } = require("../db");
 const { authMiddleware, optionalAuthMiddleware } = require("../auth");
+const { sendServerError } = require("../httpErrors");
 
 const router = express.Router();
 
@@ -48,7 +49,7 @@ router.get("/", optionalAuthMiddleware, (req, res) => {
     return res.json(projects);
   } catch (error) {
     console.error("List projects error:", error);
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -65,7 +66,7 @@ router.get("/:id", optionalAuthMiddleware, (req, res) => {
     const project = formatProject(row);
     return res.json(project);
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -132,7 +133,7 @@ router.post("/", authMiddleware, (req, res) => {
     return res.status(201).json(formatProject(createdRow));
   } catch (error) {
     console.error("Create project error:", error);
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -205,7 +206,7 @@ router.put("/:id", authMiddleware, (req, res) => {
     return res.json(formatProject(updatedRow));
   } catch (error) {
     console.error("Update project error:", error);
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -230,7 +231,7 @@ router.delete("/:id", authMiddleware, (req, res) => {
     db.prepare("DELETE FROM projects WHERE id = ?").run(id);
     return res.json({ success: true, message: "Project deleted." });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -252,7 +253,7 @@ router.get("/:id/announcements", (req, res) => {
       createdAt: r.created_at,
     })));
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -289,7 +290,7 @@ router.post("/:id/announcements", authMiddleware, (req, res) => {
       createdAt: now,
     });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 

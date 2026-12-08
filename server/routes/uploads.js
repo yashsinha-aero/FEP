@@ -4,6 +4,7 @@ const path = require("path");
 const fs = require("fs");
 const { db, formatUser } = require("../db");
 const { authMiddleware } = require("../auth");
+const { sendServerError } = require("../httpErrors");
 
 const router = express.Router();
 
@@ -80,7 +81,7 @@ router.post("/resume", authMiddleware, uploadResumeMulter.single("resume"), (req
     });
   } catch (error) {
     console.error("Upload resume error:", error);
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -113,7 +114,7 @@ router.delete("/resume", authMiddleware, (req, res) => {
 
     return res.json({ success: true, resumes: updatedResumes });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -154,7 +155,7 @@ router.post("/document", authMiddleware, uploadDocMulter.single("document"), (re
     });
   } catch (error) {
     console.error("Upload document error:", error);
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -186,7 +187,7 @@ router.delete("/document", authMiddleware, (req, res) => {
 
     return res.json({ success: true, documents: updatedDocs });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -209,7 +210,7 @@ router.get("/files/:type/:filename", (req, res) => {
 
     return res.sendFile(filePath);
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 

@@ -1,6 +1,7 @@
 const express = require("express");
 const { db, formatUser } = require("../db");
 const { authMiddleware } = require("../auth");
+const { sendServerError } = require("../httpErrors");
 
 const router = express.Router();
 
@@ -26,7 +27,7 @@ router.get("/", authMiddleware, (req, res) => {
 
     return res.json(rows.map(formatUser));
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -42,7 +43,7 @@ router.get("/:id", authMiddleware, (req, res) => {
 
     return res.json(formatUser(row));
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -101,7 +102,7 @@ router.put("/:id", authMiddleware, (req, res) => {
     const updatedRow = db.prepare("SELECT * FROM users WHERE id = ?").get(id);
     return res.json(formatUser(updatedRow));
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -129,7 +130,7 @@ router.get("/:id/notifications", authMiddleware, (req, res) => {
       createdAt: r.created_at,
     })));
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -145,7 +146,7 @@ router.put("/:id/notifications/:notifId/read", authMiddleware, (req, res) => {
     db.prepare("UPDATE notifications SET read = 1 WHERE id = ? AND user_id = ?").run(notifId, id);
     return res.json({ success: true });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 

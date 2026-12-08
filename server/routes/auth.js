@@ -8,6 +8,7 @@ const {
   authMiddleware,
 } = require("../auth");
 const { sendMail, SENDER_EMAIL } = require("../mailer");
+const { sendServerError } = require("../httpErrors");
 
 const router = express.Router();
 
@@ -122,7 +123,7 @@ router.post("/signup", async (req, res) => {
     return res.json({ status: "otp_sent" });
   } catch (error) {
     console.error("Signup error:", error);
-    return res.status(500).json({ error: error.message || "Failed to process signup" });
+    return sendServerError(res, error, "Failed to process signup");
   }
 });
 
@@ -212,7 +213,7 @@ router.post("/verify-otp", async (req, res) => {
     });
   } catch (error) {
     console.error("verify-otp error:", error);
-    return res.status(500).json({ error: "Verification failed: " + error.message });
+    return sendServerError(res, error, "Verification failed");
   }
 });
 
@@ -255,7 +256,7 @@ router.post("/resend-otp", async (req, res) => {
     return res.json({ status: "otp_sent" });
   } catch (error) {
     console.error("resend-otp error:", error);
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -276,7 +277,7 @@ router.post("/login-check-email", async (req, res) => {
 
     return res.json({ status: "verified" });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -314,7 +315,7 @@ router.post("/login", async (req, res) => {
     });
   } catch (error) {
     console.error("Login error:", error);
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -352,7 +353,7 @@ router.post("/admin-login", async (req, res) => {
     });
   } catch (error) {
     console.error("admin-login error:", error);
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -405,7 +406,7 @@ router.post("/request-reset-otp", async (req, res) => {
     return res.json({ status: "otp_sent" });
   } catch (error) {
     console.error("request-reset-otp error:", error);
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -436,7 +437,7 @@ router.post("/verify-reset-otp", async (req, res) => {
 
     return res.json({ status: "verified", resetToken });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -465,7 +466,7 @@ router.post("/execute-reset-password", async (req, res) => {
 
     return res.json({ success: true, message: "Password reset successfully." });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -494,7 +495,7 @@ router.post("/request-delete-code", authMiddleware, async (req, res) => {
 
     return res.json({ status: "code_sent" });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -520,7 +521,7 @@ router.post("/delete-account", authMiddleware, async (req, res) => {
 
     return res.json({ status: "deleted" });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 

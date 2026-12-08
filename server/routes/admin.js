@@ -3,6 +3,7 @@ const crypto = require("crypto");
 const { db, formatUser } = require("../db");
 const { authMiddleware, adminMiddleware, hashPassword } = require("../auth");
 const { sendMail, SENDER_EMAIL } = require("../mailer");
+const { sendServerError } = require("../httpErrors");
 
 const router = express.Router();
 
@@ -111,7 +112,7 @@ router.post("/admin-create-professor", authMiddleware, adminMiddleware, async (r
     });
   } catch (error) {
     console.error("admin-create-professor error:", error);
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -158,7 +159,7 @@ router.post("/admin-reset-professor-password", authMiddleware, adminMiddleware, 
     });
   } catch (error) {
     console.error("admin-reset-professor-password error:", error);
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -206,7 +207,7 @@ router.post("/admin-update-professor", authMiddleware, adminMiddleware, (req, re
     const updatedRow = db.prepare("SELECT * FROM users WHERE id = ?").get(uid);
     return res.json({ success: true, user: formatUser(updatedRow) });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -253,7 +254,7 @@ router.post("/broadcast-announcement", authMiddleware, adminMiddleware, async (r
 
     return res.json({ success: true, sentCount, totalRecipients: recipients.length });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -317,7 +318,7 @@ router.post("/send-professor-digest", async (req, res) => {
     return res.json({ sentCount: emailedCount });
   } catch (error) {
     console.error("send-professor-digest error:", error);
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 

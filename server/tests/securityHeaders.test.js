@@ -42,6 +42,7 @@ function assertHeaders(response, { secure = false } = {}) {
   const csp = response.headers.get("Content-Security-Policy");
   assert.ok(csp, "An enforcing CSP must be present");
   assert.equal(response.headers.get("Content-Security-Policy-Report-Only"), null);
+  assert.equal(response.headers.get("X-Powered-By"), null, "Express banner is not sent");
   // Express's default HTML 404 handler replaces CSP with default-src 'none'.
   // That policy is also restrictive; X-Frame-Options still prevents framing.
   if (response.status === 404 && csp === "default-src 'none'") return;
@@ -136,12 +137,18 @@ test("Firebase Hosting and backend policies protect scripts, forms and framing",
     assert.deepEqual(directives[name], ["'self'"]);
   }
   assert.deepEqual(directives["object-src"], ["'none'"]);
-  assert.deepEqual(directives["script-src"], ["'self'", "https://cdn.tailwindcss.com"]);
-  // Existing fonts, inline styles, file previews and local development still work.
-  assert.ok(directives["style-src"].includes("'unsafe-inline'"));
-  assert.ok(directives["font-src"].includes("https://fonts.gstatic.com"));
+  assert.deepEqual(directives["script-src"], ["'self'"]);
+  assert.deepEqual(directives["style-src"], ["'self'"]);
+  assert.deepEqual(directives["font-src"], ["'self'"]);
   assert.ok(directives["img-src"].includes("blob:"));
-  assert.ok(directives["connect-src"].includes("http://localhost:*"));
+  assert.ok(!directives["connect-src"].some((source) => /localhost/.test(source)));
+});
+
+test("frontend template loads no third-party scripts or stylesheets", () => {
+  const template = fs.readFileSync(path.resolve(serverRoot, "../public/index.html"), "utf8");
+  assert.doesNotMatch(template, /<script[^>]+src=["']https?:/i);
+  assert.doesNotMatch(template, /<link[^>]+href=["']https?:/i);
+  assert.doesNotMatch(template, /<style/i);
 });
 
 for (const [route, expectedStatus, method] of [
@@ -263,4 +270,34 @@ test("an untrusted client cannot enable HSTS by spoofing the forwarded protocol"
   assert.equal(response.status, 200);
   assertHeaders(response);
   await response.arrayBuffer();
+});
+
+test("backend returns client JSON errors as 400 instead of a 500", async () => {
+  const response = await fetch(`${baseUrl}/api/login`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{",
+  });
+  assert.equal(response.status, 400);
+  const body = await response.json();
+  assert.equal(typeof body.error, "string");
+});
+
+test("server errors are logged but not disclosed to clients", async (t) => {
+  const { sendServerError } = require("../httpErrors");
+  const errorApp = express();
+  errorApp.get("/", (req, res) => {
+    sendServerError(res, new Error("SQLITE_ERROR: no such table: secret_internal_table"));
+  });
+  const logged = [];
+  t.mock.method(console, "error", (...args) => logged.push(args));
+  const errorServer = errorApp.listen(0, "127.0.0.1");
+  t.after(() => new Promise((resolve) => errorServer.close(resolve)));
+  await once(errorServer, "listening");
+  const response = await fetch(`http://127.0.0.1:${errorServer.address().port}/`);
+  assert.equal(response.status, 500);
+  const text = await response.text();
+  assert.doesNotMatch(text, /SQLITE|secret_internal_table/);
+  assert.deepEqual(JSON.parse(text), { error: "Internal server error" });
+  assert.ok(logged.some((args) => args.some((arg) => arg instanceof Error)));
 });
