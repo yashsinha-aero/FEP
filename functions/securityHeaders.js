@@ -2,12 +2,12 @@
 // The local Express server reuses it; tests check parity with Firebase Hosting.
 const contentSecurityPolicy = [
   "default-src 'self'",
-  "script-src 'self' https://cdn.tailwindcss.com",
-  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "font-src 'self' https://fonts.gstatic.com",
+  "script-src 'self'",
+  "style-src 'self'",
+  "font-src 'self'",
   "connect-src 'self' https://us-central1-fep-iitk.cloudfunctions.net " +
     "https://*.googleapis.com https://*.firebaseapp.com https://*.firebase.com " +
-    "wss://*.firebaseio.com http://localhost:* ws://localhost:*",
+    "wss://*.firebaseio.com",
   "img-src 'self' data: blob: https://firebasestorage.googleapis.com",
   "frame-src 'self'",
   "frame-ancestors 'self'",
@@ -17,6 +17,7 @@ const contentSecurityPolicy = [
 ].join("; ") + ";";
 
 const securityHeaders = (req, res, next) => {
+  res.removeHeader("X-Powered-By");
   res.set({
     "Content-Security-Policy": contentSecurityPolicy,
     "X-Content-Type-Options": "nosniff",

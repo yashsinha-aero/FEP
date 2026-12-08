@@ -46,6 +46,7 @@ const db = admin.firestore();
 const bucket = admin.storage().bucket();
 
 const app = express();
+app.disable("x-powered-by");
 // Recognize HTTPS from the managed Cloud Run ingress, or a local reverse proxy.
 app.set("trust proxy", process.env.TRUST_PROXY || (process.env.K_SERVICE ? 1 : "loopback"));
 // Hosting headers do not cover requests made directly to this function.
@@ -71,9 +72,13 @@ const transporter = nodemailer.createTransport({
   host: SMTP_HOST,
   port: SMTP_PORT,
   secure: SMTP_PORT === 465,
+  requireTLS: SMTP_PORT !== 465,
   auth: {
     user: SMTP_USER,
     pass: SMTP_PASS,
+  },
+  tls: {
+    minVersion: "TLSv1.2",
   },
   pool: false,
   connectionTimeout: 30000,
@@ -823,7 +828,7 @@ app.post("/trigger-digest", async (req, res) => {
     return res.json({ status: "success", result });
   } catch (error) {
     console.error("Manual digest trigger failed:", error);
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -909,7 +914,7 @@ app.post("/admin-login", async (req, res) => {
     console.error("Admin login error:", error);
 
     return res.status(500).json({
-      error: `Internal server error: ${error.message}`,
+      error: "Internal server error",
     });
   }
 });
@@ -988,7 +993,7 @@ app.post("/notify-status-change", async (req, res) => {
     return res.json({ sent: true });
   } catch (error) {
     console.error("notify-status-change error:", error);
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -1230,7 +1235,7 @@ app.post("/broadcast-announcement", async (req, res) => {
     });
   } catch (error) {
     console.error("broadcast-announcement error:", error);
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -1251,7 +1256,7 @@ app.post("/send-professor-digest", async (req, res) => {
     return res.json({ success: true, ...result });
   } catch (error) {
     console.error("send-professor-digest error:", error);
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -1342,7 +1347,7 @@ app.post("/request-reset-otp", async (req, res) => {
     return res.json({ status: "otp_sent" });
   } catch (error) {
     console.error("request-reset-otp error:", error);
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -1397,7 +1402,7 @@ app.post("/verify-reset-otp", async (req, res) => {
     return res.json({ status: "verified", resetToken });
   } catch (error) {
     console.error("verify-reset-otp error:", error);
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -1452,7 +1457,7 @@ app.post("/execute-reset-password", async (req, res) => {
     return res.json({ status: "success" });
   } catch (error) {
     console.error("execute-reset-password error:", error);
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -1629,7 +1634,7 @@ app.post("/admin-create-professor", async (req, res) => {
     });
   } catch (error) {
     console.error("admin-create-professor error:", error);
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -1700,7 +1705,7 @@ app.post("/admin-reset-professor-password", async (req, res) => {
     });
   } catch (error) {
     console.error("admin-reset-professor-password error:", error);
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -1793,7 +1798,7 @@ app.post("/admin-update-professor", async (req, res) => {
     return res.json({ success: true, updates });
   } catch (error) {
     console.error("admin-update-professor error:", error);
-    return res.status(500).json({ error: error.message });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 

@@ -2,11 +2,13 @@ const express = require("express");
 const cors = require("cors");
 const path = require("path");
 const fs = require("fs");
+const multer = require("multer");
 const securityHeaders = require("../functions/securityHeaders");
 require("dotenv").config({ path: path.join(__dirname, ".env") });
 
 const { db } = require("./db");
 const { hashPassword } = require("./auth");
+const { sendServerError } = require("./httpErrors");
 
 const authRoutes = require("./routes/auth");
 const projectRoutes = require("./routes/projects");
@@ -16,6 +18,7 @@ const uploadRoutes = require("./routes/uploads");
 const adminRoutes = require("./routes/admin");
 
 const app = express();
+app.disable("x-powered-by");
 // Cloud Run terminates TLS before the container. Elsewhere, trust only loopback
 // proxies by default; TRUST_PROXY can name the deployment's proxy IPs/CIDRs.
 app.set("trust proxy", process.env.TRUST_PROXY || (process.env.K_SERVICE ? 1 : "loopback"));
@@ -111,8 +114,15 @@ if (fs.existsSync(buildPath)) {
 
 // Global error handler
 app.use((err, req, res, next) => {
-  console.error("Unhandled server error:", err);
-  res.status(500).json({ error: err.message || "Internal server error" });
+  if (res.headersSent) return next(err);
+  if (err instanceof multer.MulterError) {
+    return res.status(400).json({ error: err.message });
+  }
+  const status = err.status || err.statusCode;
+  if (Number.isInteger(status) && status >= 400 && status < 500 && err.expose) {
+    return res.status(status).json({ error: err.message });
+  }
+  return sendServerError(res, err);
 });
 
 seedInitialAdmin().then(() => {

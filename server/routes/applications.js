@@ -3,6 +3,7 @@ const crypto = require("crypto");
 const { db, formatApplication } = require("../db");
 const { authMiddleware } = require("../auth");
 const { sendMail, SENDER_EMAIL } = require("../mailer");
+const { sendServerError } = require("../httpErrors");
 
 const router = express.Router();
 
@@ -58,7 +59,7 @@ router.get("/", authMiddleware, (req, res) => {
     return res.json(applications);
   } catch (error) {
     console.error("List applications error:", error);
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -82,7 +83,7 @@ router.get("/:id", authMiddleware, (req, res) => {
 
     return res.json(formatApplication(row));
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -159,7 +160,7 @@ router.post("/", authMiddleware, async (req, res) => {
     return res.status(201).json(formatApplication(createdRow));
   } catch (error) {
     console.error("Submit application error:", error);
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -218,7 +219,7 @@ router.put("/:id/status", authMiddleware, async (req, res) => {
     const updatedRow = db.prepare("SELECT * FROM applications WHERE id = ?").get(id);
     return res.json(formatApplication(updatedRow));
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -245,7 +246,7 @@ router.put("/:id/admin-approval", authMiddleware, (req, res) => {
     const updatedRow = db.prepare("SELECT * FROM applications WHERE id = ?").get(id);
     return res.json(formatApplication(updatedRow));
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -270,7 +271,7 @@ router.delete("/:id", authMiddleware, (req, res) => {
     db.prepare("DELETE FROM applications WHERE id = ?").run(id);
     return res.json({ success: true, message: "Application deleted." });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -307,7 +308,7 @@ router.get("/:id/messages", authMiddleware, (req, res) => {
       createdAt: r.created_at,
     })));
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -360,7 +361,7 @@ router.post("/:id/messages", authMiddleware, (req, res) => {
       createdAt: now,
     });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 
@@ -376,7 +377,7 @@ router.post("/:id/messages/read", authMiddleware, (req, res) => {
 
     return res.json({ success: true });
   } catch (error) {
-    return res.status(500).json({ error: error.message });
+    return sendServerError(res, error);
   }
 });
 

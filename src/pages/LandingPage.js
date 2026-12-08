@@ -240,31 +240,6 @@ const LandingPage = () => {
 
     return (
         <div className="landing-body font-sans antialiased selection:bg-cyan-500 selection:text-white">
-            <style>
-                {`
-                .ticker-wrap {
-                    overflow: hidden;
-                    white-space: nowrap;
-                    mask-image: linear-gradient(to right, transparent, black 10%, black 90%, transparent);
-                    -webkit-mask-image: linear-gradient(to right, transparent, black 10%, black 90%, transparent);
-                    width: 100%;
-                    display: flex;
-                }
-                .ticker-move {
-                    display: flex;
-                    flex-wrap: nowrap;
-                    min-width: max-content;
-                    animation: ticker 30s linear infinite;
-                }
-                .ticker-move:hover {
-                    animation-play-state: paused;
-                }
-                @keyframes ticker {
-                    0% { transform: translateX(0); }
-                    100% { transform: translateX(-50%); }
-                }
-                `}
-            </style>
             
             {/* Global Background Elements */}
             <div className="fixed inset-0 pointer-events-none z-[-1] overflow-hidden">

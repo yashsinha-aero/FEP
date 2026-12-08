@@ -13,12 +13,13 @@ if (SMTP_PASS) {
     host: SMTP_HOST,
     port: SMTP_PORT,
     secure: SMTP_PORT === 465,
+    requireTLS: SMTP_PORT !== 465,
     auth: {
       user: SMTP_USER,
       pass: SMTP_PASS,
     },
     tls: {
-      rejectUnauthorized: false,
+      minVersion: "TLSv1.2",
     },
     connectionTimeout: 15000,
   });
